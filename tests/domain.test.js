@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import {fixtures,discover,audit,formStatus,publicUrl,budgetDecision,identifiers,bookingRecord,briefHtml} from "../public/domain.js";
+import {handshake} from "../public/network.js";
+const load=async file=>JSON.parse(await fs.readFile(new URL("../public/"+file,import.meta.url)));
+test("all three fixture states, no outbound requests",()=>{
+  assert.deepEqual(fixtures.map(p=>audit(discover(p)).status),["WORKING_HANDLER","UNKNOWN_JS","BROKEN"]);
+});
+test("unsafe URLs and malformed profiles fail closed",()=>{
+  for(const url of ["http://real.org","https://127.1","https://2130706433","https://[::1]","https://foo.local","https://user@real.org","https://real.org:444","https://real.org\\@evil.org","file:///etc/passwd","https://localhost"]) assert.throws(()=>publicUrl(url),url);
+  assert.throws(()=>discover({...fixtures[0],unexpected:true}));
+  assert.throws(()=>discover({...fixtures[0],name:" "}));
+});
+test("form statuses and placeholder rejects",()=>{
+  for(const action of ["#","javascript:void(0)","https://10.0.0.1/","https://example.com/","/change-me","https://localhost/x","/bad%ZZ","data:text/html,x"]) assert.equal(formStatus(action,"https://business.org"),"BROKEN",action);
+  assert.equal(formStatus("javascript:submit()","https://business.org"),"UNKNOWN_JS");
+  assert.equal(formStatus("/contact","https://business.org"),"WORKING_HANDLER");
+  assert.equal(formStatus("mailto:hello@business.org","https://business.org"),"WORKING_HANDLER");
+  assert.equal(formStatus("mailto:test@example.com","https://business.org"),"BROKEN");
+});
+test("cap, retry, and replay decision",()=>{
+  assert.equal(budgetDecision(null,1),"RESERVED");
+  assert.equal(budgetDecision(null,2),"CAP_REJECTED");
+  assert.equal(budgetDecision({status:"DEAD_LETTER"},2),"RETRY");
+  assert.equal(budgetDecision({status:"DEAD_LETTER"},2,true),"REPLAY");
+  assert.equal(budgetDecision({status:"HUMAN_HANDOFF"},2),"REPLAY");
+});
+test("tenant hashing and stable trigger",async()=>{
+  const profile=discover(fixtures[0]);
+  const a=await identifiers(profile,"1");
+  assert.match(a.tenantHash,/^[a-f0-9]{64}$/);
+  assert.deepEqual(a,await identifiers(profile,"1"));
+  assert.notEqual(a.id,(await identifiers(profile,"2")).id);
+  const rec=bookingRecord({...a,day:"2026-12-22",profile,trigger:"1",outage:true,auditResult:audit(profile)});
+  assert.equal(rec.status,"DEAD_LETTER");
+  assert.equal(rec.language,"ES");
+  assert.equal(bookingRecord({...a,day:rec.day,profile,trigger:"1",outage:false,auditResult:audit(profile),existing:rec}).attempt,2);
+});
+test("HTML brief escapes supplied content",()=>{
+  assert.ok(!briefHtml({name:"<script>alert(1)</script>"}).includes("<script>"));
+});
+test("real graph handshake and rejection of altered graph",async()=>{
+  const [m,l,g]=await Promise.all([load("agent-manifest.json"),load("links.json"),load("lead_hub.network.json")]);
+  assert.equal(handshake(m,l,g).length,4);
+  const bad=structuredClone(g);bad.tools[0].tools.push("missing");
+  assert.throws(()=>handshake(m,l,bad));
+  const cyclic=structuredClone(g);cyclic.tools[3].tools.push("discovery_scout");
+  assert.throws(()=>handshake(m,l,cyclic));
+  const wrong=structuredClone(m);wrong.actions.agentTools=[];
+  assert.throws(()=>handshake(wrong,l,g));
+});
