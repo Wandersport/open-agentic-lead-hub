@@ -43,7 +43,7 @@ npm ci
 node tests/browser.mjs
 ```
 
-The official scripted Stage 1 check passed locally, including model stand-in calls, grounded tool results, approval and key routing. Real inference was skipped. The target HTTPS deployment and its CORS headers need verification after publication. The local server supplies wildcard CORS for public artifacts. There is no remote peer composition demonstration in this closed-policy deployment.
+The official scripted Stage 1 conformance check passed locally and on public GitHub Pages, including model stand-in calls, grounded tool results, approval and key routing. No real provider inference was used. The repository includes five screenshots, a silent demonstration video and CI checks. The local server supplies wildcard CORS for public artifacts. The deployment uses a closed peer policy.
 
 ## Licensing and provenance
 
