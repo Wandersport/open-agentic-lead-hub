@@ -4,8 +4,9 @@ import fs from "node:fs/promises";
 import {fixtures,discover,audit,formStatus,publicUrl,budgetDecision,identifiers,bookingRecord,briefHtml} from "../public/domain.js";
 import {handshake} from "../public/network.js";
 const load=async file=>JSON.parse(await fs.readFile(new URL("../public/"+file,import.meta.url)));
-test("all three fixture states, no outbound requests",()=>{
-  assert.deepEqual(fixtures.map(p=>audit(discover(p)).status),["WORKING_HANDLER","UNKNOWN_JS","BROKEN"]);
+test("five fixture states, no outbound requests",()=>{
+  assert.deepEqual(fixtures.map(p=>audit(discover(p)).status),["WORKING_HANDLER","UNKNOWN_JS","BROKEN","WORKING_HANDLER","UNKNOWN_JS"]);
+  assert.deepEqual(fixtures.slice(0,3).map(p=>p.name),["Casa Lumen","Northline Retreat","Studio Solace"]);
 });
 test("unsafe URLs and malformed profiles fail closed",()=>{
   for(const url of ["http://real.org","https://127.1","https://2130706433","https://[::1]","https://foo.local","https://user@real.org","https://real.org:444","https://real.org\\@evil.org","file:///etc/passwd","https://localhost"]) assert.throws(()=>publicUrl(url),url);
@@ -38,7 +39,16 @@ test("tenant hashing and stable trigger",async()=>{
   assert.equal(bookingRecord({...a,day:rec.day,profile,trigger:"1",outage:false,auditResult:audit(profile),existing:rec}).attempt,2);
 });
 test("HTML brief escapes supplied content",()=>{
-  assert.ok(!briefHtml({name:"<script>alert(1)</script>"}).includes("<script>"));
+  const payload='<script>alert("x")</script>';
+  const profile={...discover(fixtures[4]),name:payload,formAction:payload};
+  const result={profile,audit:audit(profile),decision:"CAP_REJECTED",count:2,cap:2,receipt:null,trace:[{from:payload,to:payload,message:payload}]};
+  const html=briefHtml(result);
+  assert.match(html,/<html lang="es">/);
+  assert.match(html,/&lt;script&gt;/);
+  assert.ok(!html.includes("<script>"));
+  assert.match(html,/No se devolvió un recibo/);
+  assert.match(html,/Prioridades y próximos pasos/);
+  assert.match(html,/@media print/);
 });
 test("real graph handshake and rejection of altered graph",async()=>{
   const [m,l,g]=await Promise.all([load("agent-manifest.json"),load("links.json"),load("lead_hub.network.json")]);
@@ -49,4 +59,13 @@ test("real graph handshake and rejection of altered graph",async()=>{
   assert.throws(()=>handshake(m,l,cyclic));
   const wrong=structuredClone(m);wrong.actions.agentTools=[];
   assert.throws(()=>handshake(wrong,l,g));
+});
+
+test("discovery aliases and copies are consistent",async()=>{
+  const manifest=await load("agent-manifest.json");
+  assert.deepEqual(manifest.linking.exports[0].aliases,["lead_hub","discovery_scout"]);
+  assert.deepEqual(await load(".well-known/nsdeploy.json"),manifest.linking);
+  assert.deepEqual(await load(".well-known/nsdeploy-agent.json"),manifest.agent_mcp);
+  assert.deepEqual(await load("agent-mcp.json"),manifest.agent_mcp);
+  assert.equal(manifest.agent_mcp.available,false);
 });
