@@ -30,6 +30,16 @@ An optional chat uses the official unmodified browser runtime and its supported 
 
 ## Verification
 
+Inspect the saved public artifacts from a consumer's perspective. Pass the exact network URL and the directory corresponding to its site base:
+
+```sh
+node verify-discovery.js https://wandersport.github.io/ws100-tools/open-agentic-web/lead_hub public
+```
+
+The verifier prints the resolved artifact URLs, front agent, delegation edges, declared action bindings and closed peer policy as JSON. It exits with status 1 when the artifacts disagree. You can point it at another saved, closed JSON bundle or reuse `inspectClosedNetwork(reference, readJson)` from `public/discovery.js` with your own artifact reader. The demo uses the same inspector before running its local stages.
+
+The scan covers exact-name resolution and the declared artifact location from MVP Profile 0.3 sections 3.2 and 3.3, graph checks from sections 2.1 and 3.1, and the closed bundle's private-context rules from section 5. It reads local files only. Its supported profile uses fully resolved JSON, same-directory or nested artifact paths, and no peer links, MCP, or coded tools. Live hosting, CORS, consent, action execution and model inference require separate verification.
+
 Run the challenge's official checker against the local server with the unpacked challenge source:
 
 ```sh
