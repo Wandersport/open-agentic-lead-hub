@@ -114,3 +114,68 @@ test("simulation dispatch follows the toolbox binding even when the tool node ha
   graph.tools[4].toolbox = "website_audit_profile";
   assert.throws(() => handshake(manifest, links, graph), /Incompatible capability order/);
 });
+
+const malformedEnvelopes = [
+  ["missing closed policy", files => { delete files["agent-manifest.json"].peer_policy; }, /closed peer policy/, 1],
+  ["open peer policy", files => { files["agent-manifest.json"].peer_policy.mode = "open"; }, /closed peer policy/, 1],
+  ["nonarray allowlist", files => { files["agent-manifest.json"].allowed_peers = {}; }, /origin allowlist/, 1],
+  ["malformed deny list", files => { files["agent-manifest.json"].peer_policy.deny_origins = [null]; }, /denied peer origins/, 1],
+  ["malformed legacy deny list", files => { files["agent-manifest.json"].peer_policy.denied_origins = "none"; }, /denied peer origins/, 1],
+  ["nonobject linking envelope", files => { files["agent-manifest.json"].linking = []; }, /no imports/, 1],
+  ["declared peer import", files => { files["agent-manifest.json"].linking.imports = [{ network: "peer" }]; }, /no imports/, 1],
+  ["available MCP facade", files => { files["agent-manifest.json"].agent_mcp.available = true; }, /MCP facade/, 1],
+  ["coded bundle", files => { files["agent-manifest.json"].coded_tools = { bundle: "./tools.js" }; }, /Coded tool bundles/, 1],
+  ["missing network link map", files => { files["links.json"].networks = {}; }, /empty version 1 link map/, 2],
+  ["array masquerading as an empty link map", files => { files["links.json"].networks.lead_hub = []; }, /empty version 1 link map/, 2],
+  ["string link version", files => { files["links.json"].version = "1"; }, /empty version 1 link map/, 2],
+  ["malformed graph references", files => { files["lead_hub.network.json"].tools[0].tools.push(null); }, /nonempty graph tool references/, 3]
+];
+
+for (const [label, mutate, error, reads] of malformedEnvelopes) {
+  test(`closed discovery rejects ${label}`, async () => {
+    const files = await bundle();
+    const requests = [];
+    mutate(files);
+    await assert.rejects(inspectClosedNetwork(base + "lead_hub", reader(files, requests)), error);
+    assert.deepEqual(requests, Object.keys(files).slice(0, reads).map(file => base + file));
+  });
+}
+
+test("closed discovery validates agent shape after graph replacements", async () => {
+  const files = await bundle();
+  const graph = files["lead_hub.network.json"];
+  graph.commondefs = { replacement_values: { "{references}": null } };
+  graph.tools[0].tools = ["{references}"];
+  await assert.rejects(inspectClosedNetwork(base + "lead_hub", reader(files)), /nonempty graph tool references/);
+});
+
+function seededPicker(seed) {
+  return items => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return items[Math.floor(seed / 2 ** 32 * items.length)];
+  };
+}
+
+for (const [label, seed, artifact, mutate, error, reads] of [
+  ["peer imports", 7401, "agent-manifest.json", (value, malformed) => { value.linking.imports = malformed; }, /no imports/, 1],
+  ["link maps", 7402, "links.json", (value, malformed) => { value.networks.lead_hub = malformed; }, /empty version 1 link map/, 2],
+  ["tool names", 7403, "lead_hub.network.json", (value, malformed) => { value.tools[0].name = malformed; }, /named tool definitions/, 3]
+]) {
+  test(`seeded malformed ${label} reject consistently`, async () => {
+    const original = await bundle();
+    const pick = seededPicker(seed);
+    const variants = [null, false, 0, " ", ["local"], { value: false }];
+    const observed = new Set();
+    for (let index = 0; index < 48; index++) {
+      const malformed = pick(variants);
+      observed.add(malformed);
+      const files = structuredClone(original);
+      const requests = [];
+      mutate(files[artifact], malformed);
+      await assert.rejects(inspectClosedNetwork(base + "lead_hub", reader(files, requests)), error,
+        `seed ${seed}, sample ${index}, data ${JSON.stringify(malformed)}`);
+      assert.deepEqual(requests, Object.keys(files).slice(0, reads).map(file => base + file));
+    }
+    assert.equal(observed.size, variants.length);
+  });
+}
