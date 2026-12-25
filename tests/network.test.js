@@ -51,6 +51,7 @@ for (const [artifact, mode, error] of [
     const signals = [];
     t.mock.method(globalThis, "fetch", (url, options) => {
       assert.equal(url.origin, new URL(reference).origin);
+      assert.equal(options.cache, "no-store");
       assert.equal(options.credentials, "omit");
       assert.equal(options.redirect, "error");
       signals.push(options.signal);

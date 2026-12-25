@@ -11,11 +11,12 @@ const server=http.createServer(async(req,res)=>{
     return;
   }
   try{
+    if(!req.url || !req.url.startsWith("/") || req.url.startsWith("//")) throw Error("Invalid path");
     const pathname=decodeURIComponent(new URL(req.url,"http://localhost").pathname);
     const file=path.resolve(root,"."+pathname+(pathname.endsWith("/")?"index.html":""));
     if(!file.startsWith(root)) throw Error("Invalid path");
     const content=await fs.readFile(file);
-    res.writeHead(200,{"Content-Type":types[path.extname(file)]||"application/octet-stream","Access-Control-Allow-Origin":"*","Content-Length":content.length});
-    res.end(content);
-  }catch{res.writeHead(404);res.end("Not found");}
+    res.writeHead(200,{"Content-Type":types[path.extname(file)]||"application/octet-stream","Access-Control-Allow-Origin":"*","X-Content-Type-Options":"nosniff","Content-Length":content.length});
+    res.end(req.method==="HEAD"?undefined:content);
+  }catch{res.writeHead(404);res.end(req.method==="HEAD"?undefined:"Not found");}
 }).listen(Number(process.env.PORT||8787),"127.0.0.1",()=>console.log("Local site ready",server.address().port));

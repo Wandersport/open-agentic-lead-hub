@@ -68,7 +68,7 @@ test("out-of-bundle paths and conflicting peer declarations stop before reading 
   const entry = manifest.networks[0];
   const requests = [];
   const read = reader(files, requests);
-  for (const hocon of ["https://peer.example/graph.json", "../graph.json", "./%2fgraph.json"]) {
+  for (const hocon of ["https://peer.example/graph.json", "../graph.json", "./%2fgraph.json", "./", "./nested/", "./graph%00.json"]) {
     entry.hocon = hocon;
     await assert.rejects(inspectClosedNetwork(base + "lead_hub", read), /published site directory/);
   }
@@ -125,6 +125,7 @@ const malformedEnvelopes = [
   ["declared peer import", files => { files["agent-manifest.json"].linking.imports = [{ network: "peer" }]; }, /no imports/, 1],
   ["available MCP facade", files => { files["agent-manifest.json"].agent_mcp.available = true; }, /MCP facade/, 1],
   ["coded bundle", files => { files["agent-manifest.json"].coded_tools = { bundle: "./tools.js" }; }, /Coded tool bundles/, 1],
+  ["nonobject actions envelope", files => { files["agent-manifest.json"].actions = []; }, /Invalid manifest action list/, 3],
   ["missing network link map", files => { files["links.json"].networks = {}; }, /empty version 1 link map/, 2],
   ["array masquerading as an empty link map", files => { files["links.json"].networks.lead_hub = []; }, /empty version 1 link map/, 2],
   ["string link version", files => { files["links.json"].version = "1"; }, /empty version 1 link map/, 2],
@@ -140,6 +141,24 @@ for (const [label, mutate, error, reads] of malformedEnvelopes) {
     assert.deepEqual(requests, Object.keys(files).slice(0, reads).map(file => base + file));
   });
 }
+
+test("simulation dispatch rejects orphan agent nodes outside the four-agent chain", async () => {
+  const files = await bundle();
+  const manifest = files["agent-manifest.json"];
+  const links = files["links.json"];
+  const graph = files["lead_hub.network.json"];
+  graph.tools.push({ ...graph.tools[3], name: "orphan_agent", tools: [] });
+  assert.throws(() => handshake(manifest, links, graph), /Unexpected extra agent nodes/);
+});
+
+test("network reference rejects encoded dot segments and null bytes", async () => {
+  const files = await bundle();
+  const requests = [];
+  for (const bad of ["%2e", "%2e%2e", "lead%00hub"]) {
+    await assert.rejects(inspectClosedNetwork(base + bad, reader(files, requests)), /end in a network name/);
+  }
+  assert.deepEqual(requests, []);
+});
 
 test("closed discovery validates agent shape after graph replacements", async () => {
   const files = await bundle();

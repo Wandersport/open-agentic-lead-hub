@@ -61,6 +61,7 @@ for (const [label, origin] of [
         const context = `${method} ${artifact}, Origin: ${value}`;
         assert.equal(response.status, 200, context);
         assert.equal(response.headers.get("content-type"), "application/json", context);
+        assert.equal(response.headers.get("x-content-type-options"), "nosniff", context);
         assert.equal(response.headers.get("content-length"), String(Buffer.byteLength(expected)), context);
         assert.deepEqual(corsHeaders(response), [["access-control-allow-origin", "*"]], context);
         assert.equal(response.headers.get("vary"), null, context);
@@ -96,4 +97,22 @@ test("missing discovery artifacts return 404 without CORS grants", async () => {
     assert.deepEqual(corsHeaders(response), []);
     assert.equal(await response.text(), "Not found");
   }
+});
+
+test("protocol-relative request targets return 404 without CORS grants", async () => {
+  const { hostname, port } = new URL(base);
+  const { request } = await import("node:http");
+  const result = await new Promise((resolve, reject) => {
+    const req = request({ hostname, port, path: "//evil.example/agent-manifest.json", method: "GET", headers: { Origin: "https://consumer.example" } }, res => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", chunk => { body += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  assert.equal(result.status, 404);
+  assert.equal(result.headers["access-control-allow-origin"], undefined);
+  assert.equal(result.body, "Not found");
 });
