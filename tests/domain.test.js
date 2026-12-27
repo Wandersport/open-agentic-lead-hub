@@ -14,11 +14,67 @@ test("unsafe URLs and malformed profiles fail closed",()=>{
   assert.throws(()=>discover({...fixtures[0],name:" "}));
 });
 test("form statuses and placeholder rejects",()=>{
-  for(const action of ["#","javascript:void(0)","https://10.0.0.1/","https://example.com/","/change-me","https://localhost/x","/bad%ZZ","data:text/html,x"]) assert.equal(formStatus(action,"https://business.org"),"BROKEN",action);
+  for(const action of ["#","javascript:void(0)","https://10.0.0.1/","https://example.com/","https://EXAMPLE.COM/x","https://example.com./x","/change-me","https://localhost/x","/bad%ZZ","data:text/html,x"]) assert.equal(formStatus(action,"https://business.org"),"BROKEN",action);
   assert.equal(formStatus("javascript:submit()","https://business.org"),"UNKNOWN_JS");
   assert.equal(formStatus("/contact","https://business.org"),"WORKING_HANDLER");
   assert.equal(formStatus("mailto:hello@business.org","https://business.org"),"WORKING_HANDLER");
   assert.equal(formStatus("mailto:test@example.com","https://business.org"),"BROKEN");
+});
+test("mailto placeholder domain matching is case-insensitive and preserves local part",()=>{
+  for(const action of [
+    "mailto:info@example.com",
+    "mailto:info@EXAMPLE.COM",
+    "mailto:info@Example.com",
+    "mailto:Info@EXAMPLE.ORG",
+    "mailto:info@sub.Example.Net",
+    "mailto:info@EXAMPLE.COM.",
+    "mailto:info@Your-Domain.com",
+    "mailto:info@clinic.PLACEHOLDER",
+    "mailto:hello@business.org,info@EXAMPLE.COM",
+    "mailto:test@business.org"
+  ]) assert.equal(formStatus(action,"https://business.org"),"BROKEN",action);
+  for(const action of [
+    "mailto:hello@business.org",
+    "mailto:hello@business.org?subject=Book",
+    "mailto:Info.Desk@business.org",
+    "mailto:hello@business.org,Bookings@clinic.org",
+    "mailto:info@my-example.com"
+  ]) assert.equal(formStatus(action,"https://business.org"),"WORKING_HANDLER",action);
+  const mixed={...fixtures[3],formAction:"mailto:Info.Desk@EXAMPLE.COM"};
+  assert.equal(discover(mixed).formAction,"mailto:Info.Desk@EXAMPLE.COM");
+  assert.equal(audit(discover(mixed)).status,"BROKEN");
+  assert.match(audit(discover(mixed)).evidence,/placeholder host/i);
+  const validMixed={...fixtures[3],formAction:"mailto:Info.Desk@business.org"};
+  assert.equal(discover(validMixed).formAction,"mailto:Info.Desk@business.org");
+  assert.equal(audit(discover(validMixed)).status,"WORKING_HANDLER");
+  assert.doesNotMatch(audit(discover(validMixed)).evidence,/placeholder host/i);
+});
+test("discovery keeps RFC 2606 example URLs while audit explains placeholder host classification",()=>{
+  const relativeExample=discover({
+    name:"Example Domain Clinic",
+    url:"https://example.com",
+    language:"EN",
+    mobile:true,
+    clearCTA:true,
+    formAction:"/booking"
+  });
+  assert.equal(relativeExample.url,"https://example.com/");
+  const relativeAudit=audit(relativeExample);
+  assert.equal(relativeAudit.status,"BROKEN");
+  assert.equal(relativeAudit.score,1);
+  assert.match(relativeAudit.evidence,/placeholder host/i);
+  const externalAction=discover({
+    name:"Example Domain Clinic",
+    url:"https://example.com",
+    language:"EN",
+    mobile:true,
+    clearCTA:true,
+    formAction:"https://business.org/booking"
+  });
+  const externalAudit=audit(externalAction);
+  assert.equal(externalAudit.status,"WORKING_HANDLER");
+  assert.equal(externalAudit.score,0);
+  assert.doesNotMatch(externalAudit.evidence,/placeholder host/i);
 });
 test("cap, retry, and replay decision",()=>{
   assert.equal(budgetDecision(null,1),"RESERVED");
@@ -36,7 +92,12 @@ test("tenant hashing and stable trigger",async()=>{
   const rec=bookingRecord({...a,day:"2026-12-22",profile,trigger:"1",outage:true,auditResult:audit(profile)});
   assert.equal(rec.status,"DEAD_LETTER");
   assert.equal(rec.language,"ES");
-  assert.equal(bookingRecord({...a,day:rec.day,profile,trigger:"1",outage:false,auditResult:audit(profile),existing:rec}).attempt,2);
+  assert.match(rec.updatedAt,/^\d{4}-\d{2}-\d{2}T/);
+  assert.equal(rec.updatedAt,rec.createdAt);
+  const retried=bookingRecord({...a,day:rec.day,profile,trigger:"1",outage:false,auditResult:audit(profile),existing:rec});
+  assert.equal(retried.attempt,2);
+  assert.equal(retried.createdAt,rec.createdAt);
+  assert.ok(retried.updatedAt>=rec.updatedAt);
 });
 test("HTML brief escapes supplied content",()=>{
   const payload='<script>alert("x")</script>';
